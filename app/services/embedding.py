@@ -1,30 +1,35 @@
+import os
 import time
 import logfire
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_openai import OpenAIEmbeddings
 from app.config import settings
 
 BATCH_SIZE = 50
-_GEMINI_DIM = 3072
+_OPENAI_DIM = 1536  # text-embedding-3-small
 _FALLBACK_DIM = 768  # all-mpnet-base-v2
 
 _active_model = None
-_model_type: str | None = None  # "gemini" or "fallback"
+_model_type: str | None = None  # "openai" or "fallback"
 
 
 # ── Model initialisation ───────────────────────────────────────────────────────
 
-def _probe_gemini():
-    """Try one embed call to verify Gemini is reachable. Returns model or None."""
+def _probe_openai():
+    """Try one embed call to verify OpenAI is reachable. Returns model or None."""
     try:
-        model = GoogleGenerativeAIEmbeddings(
-            model="models/gemini-embedding-2-preview",
-            google_api_key=settings.GEMINI_API_KEY,
+        api_key = settings.OPENAI_API_KEY or settings.OPEN_API_KEY
+        if not api_key:
+            logfire.warning("No OpenAI API key provided. Will use sentence-transformers fallback.")
+            return None
+        model = OpenAIEmbeddings(
+            model="text-embedding-3-small",
+            api_key=api_key,
         )
         model.embed_query("probe")
-        logfire.info("Gemini embeddings ready (gemini-embedding-2-preview, 3072-dim).")
+        logfire.info("OpenAI embeddings ready (text-embedding-3-small, 1536-dim).")
         return model
     except Exception as e:
-        logfire.warning(f"Gemini probe failed: {e}. Will use sentence-transformers fallback.")
+        logfire.warning(f"OpenAI probe failed: {e}. Will use sentence-transformers fallback.")
         return None
 
 
@@ -40,10 +45,10 @@ def _init():
     if _active_model is not None:
         return
 
-    gemini = _probe_gemini()
-    if gemini:
-        _active_model = gemini
-        _model_type = "gemini"
+    openai_model = _probe_openai()
+    if openai_model:
+        _active_model = openai_model
+        _model_type = "openai"
     else:
         _active_model = _load_fallback()
         _model_type = "fallback"
@@ -54,13 +59,13 @@ def _init():
 def get_embedding_dim() -> int:
     """Return the vector dimension for the active model. Call after _init()."""
     _init()
-    return _GEMINI_DIM if _model_type == "gemini" else _FALLBACK_DIM
+    return _OPENAI_DIM if _model_type == "openai" else _FALLBACK_DIM
 
 
 # ── Batch embedding with retry ─────────────────────────────────────────────────
 
 def _embed_batch(batch: list[str]) -> list[list[float]]:
-    if _model_type == "gemini":
+    if _model_type == "openai":
         # Exponential backoff: 1 s → 2 s → 4 s → 8 s (4 attempts total)
         for attempt in range(4):
             try:
@@ -71,14 +76,14 @@ def _embed_batch(batch: list[str]) -> list[list[float]]:
                 if is_rate_limit and attempt < 3:
                     wait = 2 ** attempt
                     logfire.warning(
-                        f"Gemini rate limit hit — retrying in {wait}s "
+                        f"OpenAI rate limit hit — retrying in {wait}s "
                         f"(attempt {attempt + 1}/4)."
                     )
                     time.sleep(wait)
                 else:
-                    logfire.error(f"Gemini embedding failed: {e}")
+                    logfire.error(f"OpenAI embedding failed: {e}")
                     raise
-        raise RuntimeError("Gemini rate limit persisted after 4 attempts.")
+        raise RuntimeError("OpenAI rate limit persisted after 4 attempts.")
     else:
         return _active_model.encode(batch, show_progress_bar=False).tolist()
 
@@ -87,7 +92,7 @@ def _embed_batch(batch: list[str]) -> list[list[float]]:
 
 def embed_query(query: str) -> list[float]:
     _init()
-    if _model_type == "gemini":
+    if _model_type == "openai":
         return _active_model.embed_query(query)
     return _active_model.encode([query])[0].tolist()
 
