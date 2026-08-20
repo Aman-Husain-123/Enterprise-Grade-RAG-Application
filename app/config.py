@@ -9,6 +9,7 @@ class Settings:
     QDRANT_URL = os.getenv('QDRANT_CLUSTER_ENDPOINT')
     QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
     QDRANT_COLLECTION_NAME = "enterprise_rag"
+    QDRANT_COLLECTION = "enterprise_rag"
 
     GROQ_API_KEY = os.getenv('GROQ_KEY_KEY')
     GROQ_MODEL = "llama-3.3-70b-versatile"
